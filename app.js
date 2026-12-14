@@ -1,14 +1,15 @@
 /* Posten-Seiten «Hörverstehen 1» (5./6. Klasse)
    Kinder: Code → Vorname/Klasse → Arbeitsblatt 1–4 → «Vorzeigen» am Gerät (die Lehrperson hakt ab).
    Die Eingaben bleiben im Browser dieses Geräts (localStorage). Kein Server, nichts wird hochgeladen.
-   Die Aufgaben stehen verschlüsselt in data.js (AES-GCM, Schlüssel aus dem Code via PBKDF2). */
+   Die Aufgaben stehen verschlüsselt in data.js (AES-GCM, Schlüssel aus dem Code via PBKDF2).
+   Die Hörabschnitte liegen verschlüsselt in audio/*.bin (salt | iv | Chiffrat, gleicher Code) und werden
+   erst geladen, wenn ein Kind einen Teil startet. */
 (function () {
   "use strict";
 
   const CFG = window.HV_CONFIG || {};
   const DATA = window.HV_DATA;
   const PRE = "hv1-";                       // Vorsilbe aller gespeicherten Einträge dieser Einheit
-  const FEHLT = "Audio-Link fehlt – Lehrperson fragen";
 
   /* ---------- kleine Helfer ---------- */
   const $ = (s, r = document) => r.querySelector(s);
@@ -36,6 +37,7 @@
   const slug = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
 
   function show(id) {
+    if (id !== "s-blatt") audioStop();
     document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("is-active", s.id === id));
     window.scrollTo(0, 0);
   }
@@ -49,6 +51,20 @@
       base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(blob.iv) }, key, b64(blob.ct));
     return JSON.parse(new TextDecoder().decode(pt));
+  }
+  // Audio: eine Datei = salt (16) | iv (12) | Chiffrat. Der Schlüssel wird pro Salz nur einmal abgeleitet.
+  const audioKeys = new Map();
+  async function decryptBin(buf, code) {
+    if (!window.crypto || !crypto.subtle) throw new Error("nocrypto");
+    const u = new Uint8Array(buf), salt = u.slice(0, 16), iv = u.slice(16, 28), id = code + ":" + btoa(String.fromCharCode(...salt));
+    if (!audioKeys.has(id)) {
+      const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(code), "PBKDF2", false, ["deriveKey"]);
+      audioKeys.set(id, crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: DATA.inhalt.iter, hash: "SHA-256" },
+        base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]));
+    }
+    try {
+      return await crypto.subtle.decrypt({ name: "AES-GCM", iv }, await audioKeys.get(id), u.subarray(28));
+    } catch (e) { audioKeys.delete(id); throw new Error("decrypt"); }
   }
 
   /* ---------- Bestätigung (statt Browser-Dialog) ---------- */
@@ -88,7 +104,7 @@
 
   const POSTEN = DATA.posten;
   const ORT = PRE + "ort-p" + POSTEN;       // offenes Arbeitsblatt (nur für diesen Tab)
-  const state = { inhalt: null, kind: null, blatt: null, rec: null };
+  const state = { inhalt: null, code: null, kind: null, blatt: null, rec: null };
 
   /* ================================================================
      Code, Name, Klasse
@@ -105,6 +121,7 @@
       }
       return false;
     }
+    state.code = code;
     sess.set(PRE + "code", code);           // nur bis der Tab geschlossen wird: Neuladen fragt nicht nochmals
     $("#code-msg").textContent = ""; $("#code").value = "";
     document.title = "Posten " + POSTEN + " · " + state.inhalt.titel;
@@ -361,17 +378,109 @@
   /* ================================================================
      Arbeitsblatt
      ================================================================ */
-  function audioCard() {
-    const b = state.blatt;
-    const url = String(CFG["audio_posten" + POSTEN] || "").trim();
-    const card = h("div", { class: "card hoer" }, h("h2", {}, "Das hörst du"),
-      h("div", { class: "hoer-lines" }, h("div", {}, state.inhalt.kopf), b.hoer.map((z) => h("div", {}, z))));
-    if (/^https:\/\//i.test(url)) {
-      card.append(h("a", { class: "btn btn-primary", id: "audio-link", href: url, target: "_blank", rel: "noopener noreferrer" }, "🎧 Audio öffnen"),
-        h("p", { class: "hint" }, "Das Audio öffnet sich in einem neuen Tab. Dieses Arbeitsblatt bleibt hier offen."));
+  /* ---------- Audio-Player: pro Teil ein Knopf, immer nur ein Teil, Laden erst beim Antippen ---------- */
+  const mmss = (t) => { t = Math.max(0, Math.floor(t || 0)); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); };
+  const audioUrls = new Map();              // Datei -> Blob-URL (nur das offene Arbeitsblatt)
+  let player = null;                        // { audio, teil, token, ... } des sichtbaren Players
+  function audioStop() { if (player) { player.audio.pause(); player.token++; } }
+
+  async function audioLaden(datei, onProgress) {
+    if (audioUrls.has(datei)) return audioUrls.get(datei);
+    const r = await fetch(datei, { cache: "force-cache" });
+    if (!r.ok) throw new Error("http");
+    const total = +r.headers.get("Content-Length") || 0;
+    let buf;
+    if (r.body && r.body.getReader && total) {
+      const reader = r.body.getReader(), teile = []; let n = 0;
+      for (;;) { const { done, value } = await reader.read(); if (done) break; teile.push(value); n += value.length; onProgress(n / total); }
+      buf = new Uint8Array(n); let o = 0; for (const t of teile) { buf.set(t, o); o += t.length; }
+      buf = buf.buffer;
     } else {
-      card.append(h("p", { class: "audio-fehlt", id: "audio-fehlt" }, FEHLT));
+      buf = await r.arrayBuffer();
     }
+    onProgress(1);
+    const pt = await decryptBin(buf, state.code);
+    const url = URL.createObjectURL(new Blob([pt], { type: "audio/mpeg" }));
+    audioUrls.set(datei, url);
+    return url;
+  }
+
+  function audioCard() {
+    const b = state.blatt, teile = b.audio || [];
+    audioStop();
+    for (const [d, u] of audioUrls) if (!teile.some((t) => t.datei === d)) { URL.revokeObjectURL(u); audioUrls.delete(d); }
+
+    const audio = h("audio", { id: "a-audio", preload: "auto" });
+    const play = h("button", { type: "button", class: "btn btn-primary a-play", id: "a-play", disabled: true, "aria-label": "Abspielen" }, "▶");
+    const seek = h("input", { type: "range", class: "a-seek", id: "a-seek", min: "0", max: "1", step: "1", value: "0", disabled: true, "aria-label": "Spulen" });
+    const zeit = h("span", { class: "a-zeit", id: "a-zeit" }, "0:00 / 0:00");
+    const status = h("p", { class: "a-status", id: "a-status", role: "status" }, "Tippe auf Teil 1.");
+    const knoepfe = teile.map((t, i) => h("button", { type: "button", class: "teil", "data-i": i },
+      h("span", { class: "teil-icon", "aria-hidden": "true" }, "▶"), h("span", { class: "teil-label" }, t.label), h("span", { class: "teil-dauer" }, mmss(Math.round(t.dauer)))));
+    const p = player = { audio, teil: -1, token: 0 };
+
+    const zeige = () => {
+      const d = isFinite(audio.duration) ? audio.duration : (teile[p.teil] || {}).dauer || 0;
+      seek.max = String(Math.max(1, Math.floor(d)));
+      if (!p.ziehen) seek.value = String(Math.floor(audio.currentTime));
+      zeit.textContent = mmss(audio.currentTime) + " / " + mmss(d);
+      const spielt = !audio.paused && !audio.ended;
+      play.textContent = spielt ? "❚❚" : "▶";
+      play.setAttribute("aria-label", spielt ? "Pause" : "Abspielen");
+      knoepfe.forEach((k, i) => {
+        k.classList.toggle("is-aktiv", i === p.teil);
+        k.firstChild.textContent = i === p.teil && spielt ? "❚❚" : "▶";
+      });
+    };
+    ["timeupdate", "play", "pause", "loadedmetadata", "durationchange"].forEach((e) => audio.addEventListener(e, zeige));
+    audio.addEventListener("ended", () => {
+      zeige();
+      const naechster = knoepfe[p.teil + 1];
+      if (naechster) { status.textContent = "Teil " + (p.teil + 1) + " ist fertig. Weiter mit Teil " + (p.teil + 2) + "."; naechster.classList.add("is-next"); naechster.focus(); }
+      else status.textContent = "Fertig gehört: Das war der ganze Abschnitt.";
+    });
+
+    async function waehle(i) {
+      if (i === p.teil && audio.src) { if (audio.paused || audio.ended) audio.play().catch(() => {}); else audio.pause(); return; }
+      audio.pause();
+      const token = ++p.token;
+      p.teil = i; knoepfe.forEach((k) => k.classList.remove("is-next"));
+      play.disabled = seek.disabled = true;
+      audio.removeAttribute("src"); audio.load();
+      zeige();
+      const t = teile[i];
+      status.textContent = "Teil " + (i + 1) + " wird geladen …";
+      card.classList.add("is-laden");
+      try {
+        const url = await audioLaden(t.datei, (f) => { if (token === p.token) status.textContent = "Teil " + (i + 1) + " wird geladen … " + Math.round(f * 100) + " %"; });
+        if (token !== p.token) return;
+        audio.src = url;
+        play.disabled = seek.disabled = false;
+        status.textContent = t.label;
+        await audio.play().catch(() => { status.textContent = t.label + " – tippe auf ▶"; });
+      } catch (err) {
+        if (token !== p.token) return;
+        p.teil = -1;
+        status.textContent = err.message === "http"
+          ? "Das Audio konnte nicht geladen werden. Prüfe das Internet und tippe nochmals auf den Teil."
+          : "Das Audio lässt sich nicht öffnen. Bitte melde dich bei der Lehrperson.";
+      } finally {
+        if (token === p.token) card.classList.remove("is-laden");
+        zeige();
+      }
+    }
+    knoepfe.forEach((k, i) => k.addEventListener("click", () => waehle(i)));
+    play.addEventListener("click", () => { if (p.teil >= 0) waehle(p.teil); });
+    seek.addEventListener("input", () => { p.ziehen = true; zeit.textContent = mmss(+seek.value) + " / " + mmss(audio.duration); });
+    seek.addEventListener("change", () => { p.ziehen = false; audio.currentTime = +seek.value; zeige(); });
+
+    const ende = b.hoer[2];
+    const liste = h("div", { class: "teile" }, knoepfe.map((k, i) => i === knoepfe.length - 1 && ende
+      ? h("div", { class: "teil-wrap" }, k, h("p", { class: "teil-ende" }, "Am Schluss: ", ende)) : k));
+    const card = h("div", { class: "card hoer", id: "audio" }, h("h2", {}, "Das hörst du"),
+      h("div", { class: "hoer-lines" }, h("div", {}, state.inhalt.kopf), b.hoer.slice(0, 2).map((z) => h("div", {}, z))),
+      liste, h("div", { class: "a-player" }, play, seek, zeit), status, audio,
+      teile.length > 1 ? h("p", { class: "hint" }, "Höre die Teile der Reihe nach. Der letzte Teil hört dort auf, wo der Abschnitt auf dem Papierblatt endet.") : null);
     return card;
   }
 
