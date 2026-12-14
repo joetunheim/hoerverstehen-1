@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="de-CH">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Hörverstehen 1 · Posten 1</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%23227c74'/%3E%3Cpath d='M9 18v-3a7 7 0 0 1 14 0v3h-3v5h3v-5M9 18h3v5H9z' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body data-posten="1">
+  <noscript>Bitte JavaScript einschalten.</noscript>
+
+  <!-- Werkzeugleiste (Schrift) – immer sichtbar -->
+  <div class="tools" id="tools" aria-label="Schrift einstellen">
+    <span class="tools-label">Schrift</span>
+    <button type="button" class="tool" id="font-minus" aria-label="Schrift kleiner">A−</button>
+    <span class="tool-size" id="font-size" aria-live="polite">2</span>
+    <button type="button" class="tool" id="font-plus" aria-label="Schrift grösser">A+</button>
+    <button type="button" class="tool tool-wide" id="font-lese" aria-pressed="false" title="Leseschrift: breiter und mit mehr Abstand">Leseschrift</button>
+  </div>
+
+  <!-- 1 Code -->
+  <section class="screen" id="s-code">
+    <div class="narrow">
+      <div class="hero">
+        <div class="hero-badge">P1</div>
+        <h1>Hörverstehen 1</h1>
+        <p class="lead">Posten 1</p>
+      </div>
+      <form class="card" id="f-code" autocomplete="off">
+        <label for="code" class="label">Code von der Lehrperson</label>
+        <input type="text" id="code" class="input input-code" spellcheck="false" autocapitalize="characters" autocomplete="off">
+        <p class="msg" id="code-msg" role="alert"></p>
+        <button type="submit" class="btn btn-primary btn-block">Weiter</button>
+      </form>
+      <p class="foot"><button type="button" class="linkbtn reset-link">Für Lehrpersonen: Gerät zurücksetzen</button></p>
+    </div>
+  </section>
+
+  <!-- 2 Vorname und Klasse -->
+  <section class="screen" id="s-name">
+    <div class="narrow">
+      <h1 class="h-center">Wer bist du?</h1>
+      <form class="card" id="f-name" autocomplete="off">
+        <label for="vorname" class="label">Vorname</label>
+        <input type="text" id="vorname" class="input" spellcheck="false" autocomplete="off" maxlength="40">
+        <span class="label">Klasse</span>
+        <div class="pills" id="klassen" role="radiogroup" aria-label="Klasse"></div>
+        <p class="msg" id="name-msg" role="alert"></p>
+        <button type="submit" class="btn btn-primary btn-block">Weiter</button>
+      </form>
+      <p class="foot"><button type="button" class="linkbtn reset-link">Für Lehrpersonen: Gerät zurücksetzen</button></p>
+    </div>
+  </section>
+
+  <!-- 3 Übersicht: Arbeitsblatt wählen -->
+  <section class="screen" id="s-menu">
+    <div class="wide" id="menu"></div>
+  </section>
+
+  <!-- 4 Arbeitsblatt -->
+  <section class="screen" id="s-blatt">
+    <header class="bar">
+      <div class="bar-title"><strong id="bar-title"></strong> <span class="muted" id="bar-who"></span></div>
+    </header>
+    <main class="page" id="page" tabindex="-1"></main>
+    <footer class="pager">
+      <button type="button" class="btn" id="to-menu">← Übersicht</button>
+      <span class="saved muted" id="saved" aria-live="polite"></span>
+      <button type="button" class="btn btn-primary" id="to-zeigen">Vorzeigen</button>
+    </footer>
+  </section>
+
+  <!-- 5 Vorzeigen -->
+  <section class="screen" id="s-zeigen">
+    <main class="zeigen" id="zeigen"></main>
+  </section>
+
+  <!-- Bestätigung (statt Browser-Dialog) -->
+  <div class="modal-back" id="modal" hidden>
+    <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="modal-no">Abbrechen</button>
+        <button type="button" class="btn btn-primary" id="modal-yes">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="../config.js"></script>
+  <script src="data.js"></script>
+  <script src="../app.js"></script>
+</body>
+</html>
