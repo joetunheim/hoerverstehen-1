@@ -169,6 +169,10 @@
   const keyAb = (nr) => PRE + "p" + POSTEN + "|" + state.kind.klasse + "|" + slug(state.kind.vorname) + "|ab" + nr;
   const loadRec = (nr) => Object.assign({ a: {}, notiz: "", phase: 1, t: null }, store.get(keyAb(nr), {}));
 
+  // Niveau 2: «Vorzeigen» zeigt alle Fragen, deshalb erst ab Schritt 3 (nach dem Hören) möglich.
+  const zeigenGesperrt = (rec) => niveau() === 2 && (rec.phase || 1) < 3;
+  const ZEIGEN_HINWEIS = "Vorzeigen geht erst nach dem Hören (Schritt 3).";
+
   function save() {
     state.rec.t = new Date().toISOString();
     const ok = store.set(keyAb(state.blatt.nr), state.rec);
@@ -211,7 +215,7 @@
       list.append(h("div", { class: "ab-card", "data-ab": b.nr },
         h("div", {}, h("h2", {}, "Arbeitsblatt " + b.nr), h("div", { class: "ab-status" + (rec.t && n === max ? " is-voll" : "") }, status)),
         h("div", { class: "ab-actions" },
-          h("button", { type: "button", class: "btn zeigen", onclick: () => openBlatt(b.nr, true) }, "Vorzeigen"),
+          h("button", { type: "button", class: "btn zeigen", disabled: zeigenGesperrt(rec) ? "" : null, title: zeigenGesperrt(rec) ? ZEIGEN_HINWEIS : null, onclick: () => openBlatt(b.nr, true) }, "Vorzeigen"),
           h("button", { type: "button", class: "btn btn-primary open", onclick: () => openBlatt(b.nr, false) }, rec.t ? "Weiterarbeiten" : "Öffnen"))));
     });
     root.append(list);
@@ -225,7 +229,7 @@
 
   function openBlatt(nr, zeigen) {
     state.blatt = blattNr(nr); state.rec = loadRec(nr);
-    if (zeigen) renderZeigen(); else renderBlatt();
+    if (zeigen && !zeigenGesperrt(state.rec)) renderZeigen(); else renderBlatt();
   }
 
   /* ================================================================
@@ -496,6 +500,8 @@
     $("#bar-title").textContent = "Posten " + POSTEN + " · Arbeitsblatt " + b.nr;
     $("#bar-who").textContent = state.kind.vorname + " · " + state.kind.klasse + " · Niveau " + n;
     $("#saved").textContent = rec.t ? "gespeichert ✓" : "";
+    $("#to-zeigen").disabled = zeigenGesperrt(rec);
+    $("#to-zeigen").title = zeigenGesperrt(rec) ? ZEIGEN_HINWEIS : "";
     const root = $("#page"); root.innerHTML = "";
     root.append(h("h1", {}, "Arbeitsblatt " + b.nr));
     const tasks = (modus) => b.aufgaben.map((t) => renderTask(t, modus));
@@ -530,7 +536,7 @@
     growAll();
   }
   $("#to-menu").onclick = showMenu;
-  $("#to-zeigen").onclick = () => renderZeigen();
+  $("#to-zeigen").onclick = () => { if (!zeigenGesperrt(state.rec)) renderZeigen(); };
 
   /* ================================================================
      Vorzeigen: das ausgefüllte Arbeitsblatt auf einen Blick (die Lehrperson hakt ab)
