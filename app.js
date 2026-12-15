@@ -171,6 +171,8 @@
 
   // Niveau 2: «Vorzeigen» zeigt alle Fragen, deshalb erst ab Schritt 3 (nach dem Hören) möglich.
   const zeigenGesperrt = (rec) => niveau() === 2 && (rec.phase || 1) < 3;
+  // Niveau 2, strenger Modus: «Aufgaben lösen» erst, wenn jeder Teil ganz gehört ist; danach kein Zurück zum Audio.
+  const fehlendeTeile = (blatt, rec) => (blatt.audio || []).map((_, i) => i).filter((i) => !(rec.gehoert || [])[i]);
   const ZEIGEN_HINWEIS = "Vorzeigen geht erst nach dem Hören (Schritt 3).";
 
   function save() {
@@ -409,8 +411,15 @@
     return url;
   }
 
-  function audioCard() {
+  // streng: { onGehoert } – Vorspulen gesperrt, bis ein Teil ganz gehört ist; gemerkt wird das im Eintrag des Kindes.
+  function audioCard(streng) {
     const b = state.blatt, teile = b.audio || [];
+    const rec = state.rec, key = keyAb(b.nr);      // fest für diesen Player, auch wenn das Blatt schon verlassen ist
+    if (streng) { rec.gehoert = rec.gehoert || []; rec.hoerPos = rec.hoerPos || []; }
+    const frei = (i) => !streng || !!rec.gehoert[i];
+    const weitester = (i) => +rec.hoerPos[i] || 0;
+    let zuletzt = 0;
+    const merken = (sofort) => { if (!sofort && Date.now() - zuletzt < 2000) return; zuletzt = Date.now(); store.set(key, rec); };
     audioStop();
     for (const [d, u] of audioUrls) if (!teile.some((t) => t.datei === d)) { URL.revokeObjectURL(u); audioUrls.delete(d); }
 
@@ -432,13 +441,24 @@
       play.textContent = spielt ? "❚❚" : "▶";
       play.setAttribute("aria-label", spielt ? "Pause" : "Abspielen");
       knoepfe.forEach((k, i) => {
+        if (streng) { k.classList.toggle("is-gehoert", frei(i)); k.lastChild.textContent = mmss(Math.round(teile[i].dauer)) + (frei(i) ? " · gehört ✓" : ""); }
         k.classList.toggle("is-aktiv", i === p.teil);
         k.firstChild.textContent = i === p.teil && spielt ? "❚❚" : "▶";
       });
     };
     ["timeupdate", "play", "pause", "loadedmetadata", "durationchange"].forEach((e) => audio.addEventListener(e, zeige));
+    if (streng) {
+      audio.addEventListener("seeking", () => { if (p.teil >= 0 && !frei(p.teil) && audio.currentTime > weitester(p.teil) + 1) audio.currentTime = weitester(p.teil); });
+      audio.addEventListener("timeupdate", () => {
+        if (p.teil < 0 || frei(p.teil) || audio.seeking || audio.currentTime <= weitester(p.teil)) return;
+        rec.hoerPos[p.teil] = Math.floor(audio.currentTime * 10) / 10; merken(false);
+      });
+    }
     audio.addEventListener("ended", () => {
+      if (streng && audio.ended && !frei(p.teil)) { rec.gehoert[p.teil] = true; merken(true); streng.onGehoert(); }
       zeige();
+      const offen = streng ? fehlendeTeile(b, rec) : [];
+      if (offen.length && p.teil === knoepfe.length - 1) { status.textContent = "Teil " + (p.teil + 1) + " ist fertig. Höre noch Teil " + (offen[0] + 1) + "."; knoepfe[offen[0]].classList.add("is-next"); return; }
       const naechster = knoepfe[p.teil + 1];
       if (naechster) { status.textContent = "Teil " + (p.teil + 1) + " ist fertig. Weiter mit Teil " + (p.teil + 2) + "."; naechster.classList.add("is-next"); naechster.focus(); }
       else status.textContent = "Fertig gehört: Das war der ganze Abschnitt.";
@@ -476,7 +496,10 @@
     knoepfe.forEach((k, i) => k.addEventListener("click", () => waehle(i)));
     play.addEventListener("click", () => { if (p.teil >= 0) waehle(p.teil); });
     seek.addEventListener("input", () => { p.ziehen = true; zeit.textContent = mmss(+seek.value) + " / " + mmss(audio.duration); });
-    seek.addEventListener("change", () => { p.ziehen = false; audio.currentTime = +seek.value; zeige(); });
+    seek.addEventListener("change", () => { p.ziehen = false;
+      if (p.teil >= 0 && !frei(p.teil) && +seek.value > weitester(p.teil) + 1) { status.textContent = "Vorspulen geht beim ersten Hören nicht. Zurückspulen schon."; audio.currentTime = weitester(p.teil); }
+      else audio.currentTime = +seek.value;
+      zeige(); });
 
     const ende = b.hoer[2];
     const liste = h("div", { class: "teile" }, knoepfe.map((k, i) => i === knoepfe.length - 1 && ende
@@ -484,7 +507,8 @@
     const card = h("div", { class: "card hoer", id: "audio" }, h("h2", {}, "Das hörst du"),
       h("div", { class: "hoer-lines" }, h("div", {}, state.inhalt.kopf), b.hoer.slice(0, 2).map((z) => h("div", {}, z))),
       liste, h("div", { class: "a-player" }, play, seek, zeit), status, audio,
-      teile.length > 1 ? h("p", { class: "hint" }, "Höre die Teile der Reihe nach. Der letzte Teil hört dort auf, wo der Abschnitt auf dem Papierblatt endet.") : null);
+      teile.length > 1 ? h("p", { class: "hint" }, (streng ? "Vorspulen geht erst, wenn du einen Teil ganz gehört hast. " : "") + "Höre die Teile der Reihe nach. Der letzte Teil hört dort auf, wo der Abschnitt auf dem Papierblatt endet.") : null);
+    zeige();
     return card;
   }
 
@@ -515,7 +539,7 @@
       const namen = ["1 Fragen lesen", "2 Hören und Notizen", "3 Aufgaben lösen"];
       root.append(h("ol", { class: "steps", id: "steps", "data-phase": ph },
         namen.map((t, i) => h("li", { class: i + 1 === ph ? "is-current" : i + 1 < ph ? "is-done" : "" }, t))));
-      const geheZu = (p) => { rec.phase = p; save(); renderBlatt(); window.scrollTo(0, 0); };
+      const geheZu = (p) => { audioStop(); rec.phase = p; save(); renderBlatt(); window.scrollTo(0, 0); };
       if (ph === 1) {
         root.append(h("div", { class: "anleitung" }, h("p", {}, "Lies alle Fragen genau. Beim Hören siehst du die Fragen nicht mehr. Du machst dir dann Notizen.")));
         root.append(...tasks("lesen"));
@@ -523,13 +547,23 @@
           if (await confirmBox("Alle Fragen gelesen?", "Beim Hören siehst du die Fragen nicht mehr.", "Ja, weiter zum Hören", "Nochmals lesen")) geheZu(2);
         } }, "Ich habe alle Fragen gelesen →")));
       } else if (ph === 2) {
-        root.append(h("div", { class: "anleitung" }, h("p", {}, "Starte das Audio und höre gut zu. Schreibe dir Notizen auf. Die Fragen siehst du nach dem Hören wieder.")));
-        root.append(audioCard(), notizCard("Meine Notizen", 10));
-        root.append(h("div", { class: "phase-next" }, h("button", { type: "button", class: "btn btn-primary", id: "phase-weiter", onclick: () => geheZu(3) }, "Fertig gehört – Aufgaben lösen →")));
+        root.append(h("div", { class: "anleitung" }, h("p", {}, "Starte das Audio und höre gut zu. Schreibe dir Notizen auf. Die Fragen siehst du erst, wenn du alles gehört hast. Danach kannst du das Audio nicht mehr hören.")));
+        const weiter = h("button", { type: "button", class: "btn btn-primary", id: "phase-weiter", onclick: async () => {
+          if (fehlendeTeile(b, rec).length) return;
+          if (await confirmBox("Fertig gehört?", "Danach kannst du das Audio nicht mehr hören. Deine Notizen bleiben da.", "Ja, Aufgaben lösen", "Weiter hören")) geheZu(3);
+        } }, "Fertig gehört – Aufgaben lösen →");
+        const offenText = h("p", { class: "hint phase-offen", id: "phase-offen", role: "status" });
+        const pruefeWeiter = () => {
+          const offen = fehlendeTeile(b, rec);
+          weiter.disabled = offen.length > 0;
+          offenText.textContent = offen.length ? "Noch ganz hören: " + offen.map((i) => "Teil " + (i + 1)).join(", ") : "";
+        };
+        root.append(audioCard({ onGehoert: pruefeWeiter }), notizCard("Meine Notizen", 10));
+        root.append(h("div", { class: "phase-next" }, offenText, weiter));
+        pruefeWeiter();
       } else {
         root.append(h("div", { class: "anleitung" }, h("p", {}, "Löse jetzt die Aufgaben. Deine Notizen helfen dir.")));
         root.append(notizCard("Meine Notizen", 4), ...tasks("edit"));
-        root.append(h("div", { class: "phase-next" }, h("button", { type: "button", class: "btn", id: "phase-zurueck", onclick: () => geheZu(2) }, "↺ Nochmals hören")));
       }
     }
     show("s-blatt");
